@@ -146,6 +146,24 @@ namespace Packing2D.Server.Tests
         }
 
         [Fact]
+        public async Task InvalidPopulationCannotBecomeASavedEpoch()
+        {
+            var broken = new FakeService(request =>
+            {
+                var response = Run(request);
+                var order = response.Population[0].Order;
+                order[0] = order[1];
+                return response;
+            });
+            var solver = new DistributedSolver(Figures, Settings, new IEpochService[] { broken },
+                new DistributedOptions { MaxEpochs = 1 });
+            SearchState? saved = null;
+            await Assert.ThrowsAsync<ServiceUnavailableException>(() =>
+                solver.RunAsync(completed: state => saved = state));
+            Assert.Null(saved);
+        }
+
+        [Fact]
         public async Task TimeoutMakesServiceUnavailable()
         {
             var service = new HttpEpochService(new HttpClient(new HangingHandler())

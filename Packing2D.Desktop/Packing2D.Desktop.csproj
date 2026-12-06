@@ -21,6 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Packing2D\Packing2D.csproj" />
     <ProjectReference Include="..\Packing2D.Client\Packing2D.Client.csproj" />
+    <ProjectReference Include="..\Packing2D.Storage\Packing2D.Storage.csproj" />
   </ItemGroup>
 
 </Project>

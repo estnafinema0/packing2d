@@ -58,15 +58,24 @@ namespace Packing2D.Client
         /// <param name="progress">Приёмник отчётов о состоянии поиска после каждой эпохи</param>
         /// <param name="log">Приёмник сообщений об отказах сервисов</param>
         /// <param name="token">Признак досрочного завершения поиска</param>
+        /// <param name="initial">Состояние сохранённой эпохи или null для нового поиска</param>
+        /// <param name="completed">Получает готовые к сохранению популяции после миграции</param>
         /// <returns>Лучшее найденное решение, в том числе при остановке пользователем</returns>
         /// <exception cref="ServiceUnavailableException">Отказали все сервисы</exception>
         public async Task<Packing?> RunAsync(IProgress<GenerationReport>? progress = null,
-            IProgress<string>? log = null, CancellationToken token = default)
+            IProgress<string>? log = null, CancellationToken token = default,
+            SearchState? initial = null, Action<SearchState>? completed = null)
         {
-            var islands = Enumerable.Range(0, IslandCount).Select(_ => new Island()).ToArray();
+            if (initial != null && initial.Islands.Length != IslandCount)
+                throw new ArgumentException("Island count differs from the saved task", nameof(initial));
+
+            var islands = initial?.Islands ?? Enumerable.Range(0, IslandCount)
+                .Select(_ => new IslandState(0, Array.Empty<Individual>())).ToArray();
             var watch = Stopwatch.StartNew();
-            Packing? best = null;
-            int epoch = 0;
+            var elapsed = initial?.Report.Elapsed ?? TimeSpan.Zero;
+            Packing? best = initial?.Report.Best;
+            int epoch = initial?.Epoch ?? 0;
+            int runSeed = initial?.Seed ?? seed;
 
             while (!token.IsCancellationRequested)
             {
@@ -75,28 +84,27 @@ namespace Packing2D.Client
                 if (best is not null && best.Area <= LowerBound)
                     break;
 
-                var results = await RunEpochAsync(islands, epoch, log, token);
+                var results = await RunEpochAsync(islands, runSeed, log, token);
                 if (results is null)
                     break; // пользователь остановил поиск посреди эпохи
 
                 epoch++;
-                for (int i = 0; i < islands.Length; i++)
+                islands = results.Select(r => new IslandState(r.LastGeneration, r.Population)).ToArray();
+                foreach (var response in results)
                 {
-                    var response = results[i];
-                    islands[i].Population = response.Population;
-                    islands[i].Generation = response.LastGeneration;
-
                     if (best is null || response.BestArea < best.Area)
                         best = CreatePacking(response);
                 }
 
                 Migrate(islands);
 
-                progress?.Report(new GenerationReport(
+                var report = new GenerationReport(
                     islands.Max(island => island.Generation),
                     best!,
                     results.Average(response => response.AverageArea),
-                    watch.Elapsed));
+                    elapsed + watch.Elapsed);
+                completed?.Invoke(new SearchState(runSeed, epoch, islands, report));
+                progress?.Report(report);
             }
 
             return best;
@@ -108,7 +116,7 @@ namespace Packing2D.Client
         /// в очередь и достаётся другому сервису.
         /// </summary>
         /// <returns>Ответы по всем островам или null при остановке поиска</returns>
-        private async Task<EpochResponse[]?> RunEpochAsync(Island[] islands, int epoch,
+        private async Task<EpochResponse[]?> RunEpochAsync(IslandState[] islands, int runSeed,
             IProgress<string>? log, CancellationToken token)
         {
             var results = new EpochResponse[islands.Length];
@@ -120,7 +128,7 @@ namespace Packing2D.Client
                 if (workers.Count == 0)
                     throw new ServiceUnavailableException("все сервисы", "не осталось доступных вычислительных сервисов");
 
-                await Task.WhenAll(workers.Select(service => WorkAsync(service, islands, epoch, queue, results, log, token)));
+                await Task.WhenAll(workers.Select(service => WorkAsync(service, islands, runSeed, queue, results, log, token)));
 
                 if (token.IsCancellationRequested)
                     return null;
@@ -129,14 +137,14 @@ namespace Packing2D.Client
             return results;
         }
 
-        private async Task WorkAsync(IEpochService service, Island[] islands, int epoch,
+        private async Task WorkAsync(IEpochService service, IslandState[] islands, int runSeed,
             ConcurrentQueue<int> queue, EpochResponse[] results, IProgress<string>? log, CancellationToken token)
         {
             while (!token.IsCancellationRequested && queue.TryDequeue(out int index))
             {
                 try
                 {
-                    var response = await service.RunEpochAsync(CreateRequest(islands[index], index, epoch), token);
+                    var response = await service.RunEpochAsync(CreateRequest(islands[index], index, runSeed), token);
                     Check(service, response);
                     results[index] = response;
                 }
@@ -154,21 +162,36 @@ namespace Packing2D.Client
             }
         }
 
-        private EpochRequest CreateRequest(Island island, int index, int epoch) => new EpochRequest
+        private EpochRequest CreateRequest(IslandState island, int index, int runSeed) => new EpochRequest
         {
             Figures = figures.Select(f => new FigureSize { Width = f.Width, Height = f.Height }).ToArray(),
             Settings = settings,
             Population = island.Population,
             FirstGeneration = island.Generation,
             Generations = options.GenerationsPerEpoch,
-            Seed = unchecked(seed * 31 + index)
+            Seed = unchecked(runSeed * 31 + index)
         };
 
         /// <summary>Ответ, не похожий на упаковку наших фигур, считается отказом сервиса</summary>
         private void Check(IEpochService service, EpochResponse response)
         {
-            if (response.X.Length != figures.Length || response.Y.Length != figures.Length || response.Population.Length == 0)
+            if (response.X?.Length != figures.Length || response.Y?.Length != figures.Length ||
+                response.Population?.Length != settings.PopulationSize)
                 throw new ServiceUnavailableException(service.Name, "ответ не соответствует заданию");
+
+            var seen = new bool[figures.Length];
+            foreach (var individual in response.Population)
+            {
+                if (individual?.Order?.Length != figures.Length || individual.StripWidth < 1)
+                    throw new ServiceUnavailableException(service.Name, "в ответе недопустимый генотип");
+                Array.Clear(seen);
+                foreach (int gene in individual.Order)
+                {
+                    if (gene < 0 || gene >= seen.Length || seen[gene])
+                        throw new ServiceUnavailableException(service.Name, "в ответе нарушен порядок фигур");
+                    seen[gene] = true;
+                }
+            }
 
             var packing = CreatePacking(response);
             if (packing.Area != response.BestArea || !packing.IsFeasible())
@@ -182,7 +205,7 @@ namespace Packing2D.Client
         /// Миграция по кольцу: лучшие экземпляры острова заменяют худшие
         /// экземпляры следующего острова.
         /// </summary>
-        private void Migrate(Island[] islands)
+        private void Migrate(IslandState[] islands)
         {
             if (islands.Length < 2 || options.MigrantCount == 0)
                 return;
@@ -202,11 +225,5 @@ namespace Packing2D.Client
             }
         }
 
-        private sealed class Island
-        {
-            public Individual[] Population { get; set; } = Array.Empty<Individual>();
-
-            public int Generation { get; set; }
-        }
     }
 }

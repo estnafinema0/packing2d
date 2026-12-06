@@ -111,6 +111,17 @@
           </StackPanel>
           <TextBlock Classes="hint" Margin="0,4,0,0" TextWrapping="Wrap" Text="{Binding ServicesText}" />
 
+          <TextBlock Classes="caption" Margin="0,14,0,8" Text="СОХРАНЁННЫЕ ЗАДАЧИ" />
+          <StackPanel Spacing="6">
+            <TextBox Watermark="Имя новой задачи" Text="{Binding TaskName}" />
+            <Button Content="Сохранить" Command="{Binding SaveCommand}"
+                    ToolTip.Tip="Сохранить последнюю полностью вычисленную эпоху" />
+            <ComboBox ItemsSource="{Binding SavedNames}" SelectedItem="{Binding SelectedTask}"
+                      PlaceholderText="Выберите задачу" HorizontalAlignment="Stretch" />
+            <Button Content="Загрузить и продолжить" Command="{Binding LoadCommand}" />
+            <TextBlock Classes="hint" Text="{Binding StorageMessage}" TextWrapping="Wrap" />
+          </StackPanel>
+
           </StackPanel>
         </ScrollViewer>
 

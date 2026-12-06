@@ -6,11 +6,13 @@ using System.Threading;
 using System.Threading.Tasks;
 using Packing2D.Client;
 using Packing2D.Contracts;
+using Packing2D.Storage;
+using System.IO;
 
 namespace Packing2D.Desktop.ViewModels
 {
     /// <summary>Модель представления главного окна</summary>
-    public sealed class MainWindowViewModel : ViewModelBase
+    public sealed partial class MainWindowViewModel : ViewModelBase
     {
         /// <summary>Сколько последних отсчётов показывает график приспособленности</summary>
         private const int HistoryLength = 240;
@@ -51,8 +53,12 @@ namespace Packing2D.Desktop.ViewModels
         private double[] bestHistory = Array.Empty<double>();
         private double[] averageHistory = Array.Empty<double>();
 
-        public MainWindowViewModel()
+        public MainWindowViewModel() : this(new TaskStore(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packing2D", "tasks.db"))) { }
+
+        public MainWindowViewModel(TaskStore store)
         {
+            this.store = store;
             Figures = Figure.AllowedSizes
                 .Select((size, index) => new FigureCountViewModel(size, DefaultCounts[index]))
                 .ToArray();
@@ -60,9 +66,14 @@ namespace Packing2D.Desktop.ViewModels
             foreach (var item in Figures)
                 item.PropertyChanged += (_, _) => RaisePropertyChanged(nameof(TotalText));
 
-            startCommand = new RelayCommand(() => _ = SearchAsync(), () => !IsRunning);
+            startCommand = new RelayCommand(() => _ = SearchAsync(), () => IsIdle);
             stopCommand = new RelayCommand(() => cancellation?.Cancel(), () => IsRunning);
-            resetCountsCommand = new RelayCommand(ResetCounts, () => !IsRunning);
+            resetCountsCommand = new RelayCommand(ResetCounts, () => IsIdle);
+            SaveCommand = new RelayCommand(() => _ = SaveAsync(), () =>
+                !storageBusy && current != null && !string.IsNullOrWhiteSpace(TaskName));
+            LoadCommand = new RelayCommand(() => _ = LoadAsync(), () =>
+                !storageBusy && IsIdle && SelectedTask != null);
+            _ = ReadNamesAsync();
         }
 
         /// <summary>Количество фигур каждого из семи типоразмеров</summary>
@@ -176,14 +187,21 @@ namespace Packing2D.Desktop.ViewModels
                 if (!SetProperty(ref isRunning, value))
                     return;
 
-                RaisePropertyChanged(nameof(IsIdle));
-                startCommand.RaiseCanExecuteChanged();
-                stopCommand.RaiseCanExecuteChanged();
-                resetCountsCommand.RaiseCanExecuteChanged();
+                UpdateAvailability();
             }
         }
 
-        public bool IsIdle => !isRunning;
+        private void UpdateAvailability()
+        {
+            RaisePropertyChanged(nameof(IsIdle));
+            startCommand.RaiseCanExecuteChanged();
+            stopCommand.RaiseCanExecuteChanged();
+            resetCountsCommand.RaiseCanExecuteChanged();
+            SaveCommand.RaiseCanExecuteChanged();
+            LoadCommand.RaiseCanExecuteChanged();
+        }
+
+        public bool IsIdle => !isRunning && !loading;
 
         public string Status
         {
@@ -289,90 +307,33 @@ namespace Packing2D.Desktop.ViewModels
             string[] addresses = ServiceAddresses
                 .Split(new[] { '\n', '\r', ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries);
 
-            if (addresses.Length == 0)
-                await SearchLocallyAsync(figures);
-            else
-                await SearchDistributedAsync(figures, addresses);
+            var algorithm = new AlgorithmSettings
+            {
+                PopulationSize = PopulationSize, EliteCount = EliteCount,
+                TournamentSize = Math.Min(TournamentSize, PopulationSize),
+                CrossoverProbability = CrossoverProbability, MutationProbability = MutationProbability,
+                UseHeuristicSeeding = UseHeuristicSeeding
+            };
+            var parameters = new CalculationParameters(algorithm, Seed, ThreadCount, GenerationsPerEpoch,
+                RequestTimeout, addresses);
+            await RunAsync(figures, parameters, null);
         }
 
-        private async Task SearchLocallyAsync(Figure[] figures)
+        private async Task RunAsync(Figure[] figures, CalculationParameters parameters, SearchState? initial)
         {
-            PackingSolver solver;
-            try
-            {
-                solver = new PackingSolver(figures, new GeneticOptions
-                {
-                    PopulationSize = PopulationSize,
-                    EliteCount = EliteCount,
-                    TournamentSize = Math.Min(TournamentSize, PopulationSize),
-                    CrossoverProbability = CrossoverProbability,
-                    MutationProbability = MutationProbability,
-                    MaxDegreeOfParallelism = ThreadCount,
-                    UseHeuristicSeeding = UseHeuristicSeeding,
-                    Seed = Seed == 0 ? null : Seed
-                });
-            }
-            catch (ArgumentException error)
-            {
-                Status = error.Message;
-                return;
-            }
-
-            ResetTracks();
-            LowerBound = solver.LowerBound;
-            ServicesText = "Сервисы не заданы - поиск идёт на этом компьютере";
-
-            using var source = new CancellationTokenSource();
-            cancellation = source;
-            IsRunning = true;
-            Status = $"Идёт поиск, {figures.Length} фигур в {ThreadCount} потоках";
-
-            try
-            {
-                // Progress создаётся в потоке пользовательского интерфейса,
-                // поэтому отчёты приходят именно в него
-                var progress = new Progress<GenerationReport>(Show);
-                var packing = await solver.RunAsync(progress, source.Token);
-
-                Status = FinalStatus(packing, source.IsCancellationRequested);
-            }
-            catch (Exception error)
-            {
-                Status = error.Message;
-            }
-            finally
-            {
-                cancellation = null;
-                IsRunning = false;
-            }
-        }
-
-        /// <summary>
-        /// Поиск на вычислительных сервисах. Каждому сервису достаётся свой
-        /// остров популяции; отказавший сервис отключается, а его остров
-        /// переходит к оставшимся.
-        /// </summary>
-        private async Task SearchDistributedAsync(Figure[] figures, string[] addresses)
-        {
+            var addresses = parameters.Addresses;
+            bool local = addresses.Length == 0;
             DistributedSolver solver;
             try
             {
-                var services = addresses
-                    .Select(address => HttpEpochService.Create(address, TimeSpan.FromSeconds(Math.Max(1, RequestTimeout))))
-                    .ToArray();
-
-                solver = new DistributedSolver(figures, new AlgorithmSettings
+                IEpochService[] services = local
+                    ? new IEpochService[] { new LocalEpochService(parameters.ThreadCount) }
+                    : addresses.Select(a => HttpEpochService.Create(a, TimeSpan.FromSeconds(parameters.RequestTimeout))).ToArray();
+                solver = new DistributedSolver(figures, parameters.Algorithm, services, new DistributedOptions
                 {
-                    PopulationSize = PopulationSize,
-                    EliteCount = EliteCount,
-                    TournamentSize = Math.Min(TournamentSize, PopulationSize),
-                    CrossoverProbability = CrossoverProbability,
-                    MutationProbability = MutationProbability,
-                    UseHeuristicSeeding = UseHeuristicSeeding
-                }, services, new DistributedOptions
-                {
-                    GenerationsPerEpoch = GenerationsPerEpoch,
-                    Seed = Seed == 0 ? null : Seed
+                    GenerationsPerEpoch = parameters.GenerationsPerEpoch,
+                    IslandCount = initial?.Islands.Length ?? services.Length,
+                    Seed = parameters.RequestedSeed == 0 ? null : parameters.RequestedSeed
                 });
             }
             catch (Exception error) when (error is ArgumentException or FormatException)
@@ -382,26 +343,37 @@ namespace Packing2D.Desktop.ViewModels
             }
 
             ResetTracks();
+            current = initial == null ? null : new Calculation(parameters, initial);
+            if (initial != null)
+                Show(initial.Report);
             LowerBound = solver.LowerBound;
-            ServicesText = $"Сервисов в работе: {addresses.Length} из {addresses.Length}";
+            ServicesText = local ? "Сервисы не заданы - поиск идёт на этом компьютере"
+                : $"Сервисов в работе: {addresses.Length} из {addresses.Length}";
 
             using var source = new CancellationTokenSource();
             cancellation = source;
             IsRunning = true;
-            Status = $"Идёт распределённый поиск, {figures.Length} фигур на {addresses.Length} сервисах";
+            Status = local ? $"Идёт поиск, {figures.Length} фигур в {parameters.ThreadCount} потоках"
+                : $"Идёт распределённый поиск, {figures.Length} фигур на {addresses.Length} сервисах";
 
             try
             {
-                var progress = new Progress<GenerationReport>(Show);
                 var log = new Progress<string>(message =>
                 {
                     ServicesText = $"Сервисов в работе: {solver.AliveServices.Count} из {addresses.Length}. {message}";
                 });
 
-                var packing = await solver.RunAsync(progress, log, source.Token);
+                var packing = await solver.RunAsync(log: log, token: source.Token, initial: initial, completed: state =>
+                {
+                    bool first = current == null;
+                    current = new Calculation(parameters, state);
+                    Show(state.Report);
+                    if (first)
+                        SaveCommand.RaiseCanExecuteChanged();
+                });
 
                 Status = packing is null
-                    ? "Поиск остановлен до получения первого ответа от сервисов"
+                    ? "Поиск остановлен до завершения первой эпохи"
                     : FinalStatus(packing, source.IsCancellationRequested);
             }
             catch (ServiceUnavailableException error)
@@ -473,7 +445,15 @@ namespace Packing2D.Desktop.ViewModels
             averageTrack.Clear();
             BestHistory = Array.Empty<double>();
             AverageHistory = Array.Empty<double>();
+            Best = null;
+            BestArea = 0;
+            AverageArea = 0;
+            Density = 0;
             Generation = 0;
+            RaisePropertyChanged(nameof(GenerationText));
+            RaisePropertyChanged(nameof(BestAreaText));
+            RaisePropertyChanged(nameof(AverageAreaText));
+            RaisePropertyChanged(nameof(DensityText));
             Elapsed = TimeSpan.Zero;
             GenerationsPerSecond = 0;
         }

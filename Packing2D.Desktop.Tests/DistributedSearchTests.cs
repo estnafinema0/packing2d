@@ -75,6 +75,91 @@ namespace Packing2D.Desktop.Tests
             model.GenerationsPerEpoch = 10;
         }
 
+        [AvaloniaTheory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SavedSearchContinuesFromANewWindow(bool distributed)
+        {
+            string directory = Directory.CreateTempSubdirectory().FullName;
+            string path = Path.Combine(directory, "задачи.db");
+            var (host, address) = distributed ? StartService() : (null, "");
+            var (otherHost, otherAddress) = distributed ? StartService() : (null, "");
+            using var service = host;
+            using var otherService = otherHost;
+            var first = new MainWindowViewModel(new Storage.TaskStore(path));
+            var window = new MainWindow { DataContext = first };
+            MainWindowViewModel? second = null;
+            var reopened = new MainWindow();
+            try
+            {
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                SetEndlessTask(first);
+                first.PopulationSize = 12;
+                first.EliteCount = 0;
+                first.TournamentSize = 3;
+                first.CrossoverProbability = 0.6;
+                first.MutationProbability = 0.7;
+                first.ThreadCount = 2;
+                first.Seed = 0;
+                first.UseHeuristicSeeding = false;
+                first.GenerationsPerEpoch = 2;
+                first.RequestTimeout = 19;
+                first.ServiceAddresses = distributed ? address + Environment.NewLine + otherAddress : "";
+                var buttons = window.GetLogicalDescendants().OfType<Button>();
+                var save = buttons.Single(b => Equals(b.Content, "Сохранить"));
+                Assert.False(save.IsEffectivelyEnabled);
+                first.StartCommand.Execute(null);
+                Pump(() => first.Generation >= 2, "завершится эпоха");
+                var name = window.GetLogicalDescendants().OfType<TextBox>().Single(b => Equals(b.Watermark, "Имя новой задачи"));
+                name.Text = "Расчёт №3";
+                Pump(() => save.IsEffectivelyEnabled, "можно сохранить во время расчёта");
+                save.Command!.Execute(null);
+                first.StopCommand.Execute(null);
+                Pump(() => !first.IsRunning && first.SavedNames.Contains("Расчёт №3"), "запись будет завершена");
+                window.Close();
+
+                var snapshot = new Storage.TaskStore(path).Load("Расчёт №3");
+                Assert.Equal(distributed ? 2 : 1, snapshot.State.Islands.Length);
+                second = new MainWindowViewModel(new Storage.TaskStore(path));
+                reopened.DataContext = second;
+                reopened.Show();
+                Pump(() => second.SavedNames.Length == 1, "появится список из базы");
+                var list = reopened.GetLogicalDescendants().OfType<ComboBox>().Single();
+                list.SelectedItem = "Расчёт №3";
+                var load = reopened.GetLogicalDescendants().OfType<Button>().Single(b => Equals(b.Content, "Загрузить и продолжить"));
+                Pump(() => load.IsEffectivelyEnabled, "можно загрузить выбранную задачу");
+                load.Command!.Execute(null);
+                Pump(() => second.Generation > snapshot.State.Report.Generation, "расчёт продвинется дальше сохранённого поколения");
+                second.StopCommand.Execute(null);
+                Pump(() => !second.IsRunning, "повторный поиск остановится");
+
+                Assert.True(second.Best!.IsFeasible());
+                Assert.True(second.BestArea <= snapshot.State.Report.BestArea);
+                Assert.Equal(first.ServiceAddresses, second.ServiceAddresses);
+                Assert.Equal(first.Figures.Select(f => f.Count), second.Figures.Select(f => f.Count));
+                Assert.Equal(first.PopulationSize, second.PopulationSize);
+                Assert.Equal(first.EliteCount, second.EliteCount);
+                Assert.Equal(first.TournamentSize, second.TournamentSize);
+                Assert.Equal(first.CrossoverProbability, second.CrossoverProbability);
+                Assert.Equal(first.MutationProbability, second.MutationProbability);
+                Assert.Equal(first.UseHeuristicSeeding, second.UseHeuristicSeeding);
+                Assert.Equal(first.ThreadCount, second.ThreadCount);
+                Assert.Equal(first.Seed, second.Seed);
+                Assert.Equal(first.RequestTimeout, second.RequestTimeout);
+                Assert.Equal(first.GenerationsPerEpoch, second.GenerationsPerEpoch);
+            }
+            finally
+            {
+                first.StopCommand.Execute(null);
+                second?.StopCommand.Execute(null);
+                reopened.Close();
+                if (window.IsVisible)
+                    window.Close();
+                Directory.Delete(directory, true);
+            }
+        }
+
         [AvaloniaFact]
         public void ServiceListIsEditableInTheWindow()
         {

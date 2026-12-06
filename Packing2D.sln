@@ -19,6 +19,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Packing2D.Client", "Packing
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Packing2D.Server.Tests", "Packing2D.Server.Tests\Packing2D.Server.Tests.csproj", "{EFCE6146-D389-4944-BC7A-CB09EAA0CA9C}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Packing2D.Storage", "Packing2D.Storage\Packing2D.Storage.csproj", "{B4AD6449-7AC3-4B5F-9449-D31C01F40955}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -125,6 +127,18 @@ Global
 		{EFCE6146-D389-4944-BC7A-CB09EAA0CA9C}.Release|x64.Build.0 = Release|Any CPU
 		{EFCE6146-D389-4944-BC7A-CB09EAA0CA9C}.Release|x86.ActiveCfg = Release|Any CPU
 		{EFCE6146-D389-4944-BC7A-CB09EAA0CA9C}.Release|x86.Build.0 = Release|Any CPU
+		{B4AD6449-7AC3-4B5F-9449-D31C01F40955}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B4AD6449-7AC3-4B5F-9449-D31C01F40955}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B4AD6449-7AC3-4B5F-9449-D31C01F40955}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{B4AD6449-7AC3-4B5F-9449-D31C01F40955}.Debug|x64.Build.0 = Debug|Any CPU
+		{B4AD6449-7AC3-4B5F-9449-D31C01F40955}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{B4AD6449-7AC3-4B5F-9449-D31C01F40955}.Debug|x86.Build.0 = Debug|Any CPU
+		{B4AD6449-7AC3-4B5F-9449-D31C01F40955}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B4AD6449-7AC3-4B5F-9449-D31C01F40955}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B4AD6449-7AC3-4B5F-9449-D31C01F40955}.Release|x64.ActiveCfg = Release|Any CPU
+		{B4AD6449-7AC3-4B5F-9449-D31C01F40955}.Release|x64.Build.0 = Release|Any CPU
+		{B4AD6449-7AC3-4B5F-9449-D31C01F40955}.Release|x86.ActiveCfg = Release|Any CPU
+		{B4AD6449-7AC3-4B5F-9449-D31C01F40955}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

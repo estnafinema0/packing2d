@@ -54,6 +54,48 @@ namespace Packing2D.Desktop.Tests
         }
 
         [AvaloniaFact]
+        public void SavingFinishedTaskKeepsOriginalParametersAndRestoresOptimum()
+        {
+            string directory = Directory.CreateTempSubdirectory().FullName;
+            var store = new Storage.TaskStore(Path.Combine(directory, "tasks.db"));
+            var model = new MainWindowViewModel(store);
+            var window = new MainWindow { DataContext = model };
+            try
+            {
+                window.Show();
+                SetCounts(model, 0, 0, 0, 16);
+                model.PopulationSize = 20;
+                model.Seed = 317;
+                model.StartCommand.Execute(null);
+                Pump(() => !model.IsRunning && model.Best != null, "будет найден оптимум");
+                var placements = model.Best!.Placements.ToArray();
+                int generation = model.Generation;
+
+                SetCounts(model, 1);
+                model.PopulationSize = 40;
+                model.Seed = 42;
+                model.TaskName = "Оптимум";
+                Pump(() => model.SaveCommand.CanExecute(null), "можно сохранить результат");
+                model.SaveCommand.Execute(null);
+                Pump(() => model.LoadCommand.CanExecute(null), "оптимум сохранится");
+                model.LoadCommand.Execute(null);
+                Pump(() => model.StorageMessage.Contains("загружена") && !model.IsRunning, "оптимум будет восстановлен");
+                Assert.Equal(317, model.Seed);
+                Assert.Equal(20, model.PopulationSize);
+                Assert.Equal(16, model.Figures[3].Count);
+                Assert.Equal(0, model.Figures[0].Count);
+                Assert.Equal(generation, model.Generation);
+                Assert.Equal(placements, model.Best!.Placements.ToArray());
+                Assert.Contains("оптимальное", model.Status);
+            }
+            finally
+            {
+                window.Close();
+                Directory.Delete(directory, true);
+            }
+        }
+
+        [AvaloniaFact]
         public void ShowsAllSevenFigureSizes()
         {
             var (window, model) = Open();
