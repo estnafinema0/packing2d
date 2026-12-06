@@ -1,0 +1,177 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:Packing2D.Desktop.ViewModels"
+        xmlns:controls="clr-namespace:Packing2D.Desktop.Controls"
+        x:Class="Packing2D.Desktop.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Title="Двумерная упаковка"
+        Width="1220" Height="820" MinWidth="1000" MinHeight="660"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource BackgroundBrush}">
+
+  <DockPanel Margin="18">
+
+    <StackPanel DockPanel.Dock="Top" Spacing="2" Margin="2,0,0,14">
+      <TextBlock Text="Двумерная упаковка" FontSize="20" FontWeight="SemiBold"
+                 Foreground="{StaticResource TextBrush}" />
+      <TextBlock Classes="hint"
+                 Text="Компактное расположение прямоугольников на плоскости методом генетического программирования" />
+    </StackPanel>
+
+    <Border DockPanel.Dock="Left" Classes="card" Width="308" Margin="0,0,14,0">
+      <DockPanel Margin="18,16">
+
+        <Grid DockPanel.Dock="Bottom" ColumnDefinitions="*,8,*" Margin="0,14,0,0">
+          <Button Classes="action accent" Content="Старт" Command="{Binding StartCommand}" />
+          <Button Grid.Column="2" Classes="action" Content="Стоп" Command="{Binding StopCommand}" />
+        </Grid>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,10,0">
+          <StackPanel>
+
+          <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+            <TextBlock Classes="caption" Margin="0" VerticalAlignment="Center" Text="ФИГУРЫ" />
+            <Button Grid.Column="1" Classes="link" Content="Обнулить"
+                    Command="{Binding ResetCountsCommand}"
+                    ToolTip.Tip="Сбросить количество фигур всех типоразмеров до 0" />
+          </Grid>
+          <ItemsControl ItemsSource="{Binding Figures}" IsEnabled="{Binding IsIdle}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:FigureCountViewModel">
+                <Grid ColumnDefinitions="*,120" Margin="0,0,0,4">
+                  <TextBlock Classes="label" Text="{Binding Title}" />
+                  <NumericUpDown Grid.Column="1" Value="{Binding Count}"
+                                 Minimum="0" Maximum="400" Increment="1" FormatString="0" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock Classes="hint" Margin="0,4,0,0" Text="{Binding TotalText}" />
+
+          <TextBlock Classes="caption" Margin="0,14,0,8" Text="АЛГОРИТМ" />
+          <StackPanel IsEnabled="{Binding IsIdle}">
+            <Grid ColumnDefinitions="*,120" Margin="0,0,0,4">
+              <TextBlock Classes="label" Text="Размер популяции" />
+              <NumericUpDown Grid.Column="1" Value="{Binding PopulationSize}"
+                             Minimum="4" Maximum="5000" Increment="20" FormatString="0" />
+            </Grid>
+            <Grid ColumnDefinitions="*,120" Margin="0,0,0,4">
+              <TextBlock Classes="label" Text="Элита" />
+              <NumericUpDown Grid.Column="1" Value="{Binding EliteCount}"
+                             Minimum="0" Maximum="100" Increment="1" FormatString="0" />
+            </Grid>
+            <Grid ColumnDefinitions="*,120" Margin="0,0,0,4">
+              <TextBlock Classes="label" Text="Размер турнира" />
+              <NumericUpDown Grid.Column="1" Value="{Binding TournamentSize}"
+                             Minimum="1" Maximum="50" Increment="1" FormatString="0" />
+            </Grid>
+            <Grid ColumnDefinitions="*,120" Margin="0,0,0,4">
+              <TextBlock Classes="label" Text="Скрещивание" />
+              <NumericUpDown Grid.Column="1" Value="{Binding CrossoverProbability}"
+                             Minimum="0" Maximum="1" Increment="0.05" FormatString="0.00" />
+            </Grid>
+            <Grid ColumnDefinitions="*,120" Margin="0,0,0,4">
+              <TextBlock Classes="label" Text="Мутация" />
+              <NumericUpDown Grid.Column="1" Value="{Binding MutationProbability}"
+                             Minimum="0" Maximum="1" Increment="0.05" FormatString="0.00" />
+            </Grid>
+            <Grid ColumnDefinitions="*,120" Margin="0,0,0,4">
+              <TextBlock Classes="label" Text="{Binding ThreadsLabel}" />
+              <NumericUpDown Grid.Column="1" Value="{Binding ThreadCount}"
+                             Minimum="1" Maximum="128" Increment="1" FormatString="0" />
+            </Grid>
+            <Grid ColumnDefinitions="*,120" Margin="0,0,0,4">
+              <TextBlock Classes="label" Text="Зерно" />
+              <NumericUpDown Grid.Column="1" Value="{Binding Seed}" ShowButtonSpinner="False"
+                             Minimum="0" Maximum="999999" Increment="1" FormatString="0"
+                             ToolTip.Tip="0 - каждый запуск начинается со случайного поколения" />
+            </Grid>
+            <CheckBox Margin="0,10,0,0" IsChecked="{Binding UseHeuristicSeeding}"
+                      Content="Засев эвристикой"
+                      ToolTip.Tip="Первое поколение собирается из укладок «крупные фигуры первыми» при всех допустимых значениях ширины полосы. Без засева виден весь ход эволюции." />
+
+          </StackPanel>
+
+          <TextBlock Classes="caption" Margin="0,14,0,8" Text="СЕРВИСЫ" />
+          <StackPanel IsEnabled="{Binding IsIdle}">
+            <TextBox Text="{Binding ServiceAddresses}" AcceptsReturn="True" TextWrapping="NoWrap"
+                     MinHeight="64" Watermark="localhost:5000&#x0a;192.168.0.10:5000"
+                     ToolTip.Tip="Адреса вычислительных сервисов, по одному в строке. Пустой список - поиск на этом компьютере." />
+            <Grid ColumnDefinitions="*,120" Margin="0,8,0,4">
+              <TextBlock Classes="label" Text="Поколений за эпоху" />
+              <NumericUpDown Grid.Column="1" Value="{Binding GenerationsPerEpoch}"
+                             Minimum="1" Maximum="10000" Increment="10" FormatString="0"
+                             ToolTip.Tip="Сколько поколений остров вычисляет за одно обращение к сервису" />
+            </Grid>
+            <Grid ColumnDefinitions="*,120" Margin="0,0,0,4">
+              <TextBlock Classes="label" Text="Таймаут, с" />
+              <NumericUpDown Grid.Column="1" Value="{Binding RequestTimeout}"
+                             Minimum="1" Maximum="3600" Increment="5" FormatString="0" />
+            </Grid>
+          </StackPanel>
+          <TextBlock Classes="hint" Margin="0,4,0,0" TextWrapping="Wrap" Text="{Binding ServicesText}" />
+
+          </StackPanel>
+        </ScrollViewer>
+
+      </DockPanel>
+    </Border>
+
+    <Grid RowDefinitions="Auto,*,Auto,Auto">
+
+      <Border Classes="card" Padding="18,14">
+        <UniformGrid Columns="5">
+          <StackPanel Spacing="2">
+            <TextBlock Classes="caption" Margin="0" Text="ПОКОЛЕНИЕ" />
+            <TextBlock Classes="metric" Text="{Binding GenerationText}" />
+            <TextBlock Classes="hint" Text="{Binding SpeedText}" />
+          </StackPanel>
+          <StackPanel Spacing="2">
+            <TextBlock Classes="caption" Margin="0" Text="ПЛОЩАДЬ" />
+            <TextBlock Classes="metric" Text="{Binding BestAreaText}" />
+            <TextBlock Classes="hint" Text="{Binding LowerBoundText}" />
+          </StackPanel>
+          <StackPanel Spacing="2">
+            <TextBlock Classes="caption" Margin="0" Text="ПЛОТНОСТЬ" />
+            <TextBlock Classes="metric" Text="{Binding DensityText}" />
+            <TextBlock Classes="hint" Text="{Binding AverageAreaText}" />
+          </StackPanel>
+          <StackPanel Spacing="2">
+            <TextBlock Classes="caption" Margin="0" Text="ГАБАРИТ" />
+            <TextBlock Classes="metric" Text="{Binding BoundingBox}" />
+            <TextBlock Classes="hint" Text="ширина × высота" />
+          </StackPanel>
+          <StackPanel Spacing="2">
+            <TextBlock Classes="caption" Margin="0" Text="ВРЕМЯ" />
+            <TextBlock Classes="metric" Text="{Binding ElapsedText}" />
+            <TextBlock Classes="hint" Text="минуты : секунды" />
+          </StackPanel>
+        </UniformGrid>
+      </Border>
+
+      <Border Grid.Row="1" Classes="card" Margin="0,14,0,0">
+        <Panel>
+          <controls:PackingView Packing="{Binding Best}" />
+          <TextBlock Classes="hint" HorizontalAlignment="Center" VerticalAlignment="Center"
+                     IsVisible="{Binding Best, Converter={x:Static ObjectConverters.IsNull}}"
+                     Text="Задайте набор фигур и нажмите «Старт»" />
+        </Panel>
+      </Border>
+
+      <Border Grid.Row="2" Classes="card" Height="164" Margin="0,14,0,0" Padding="4">
+        <Panel>
+          <controls:FitnessChart Best="{Binding BestHistory}"
+                                 Average="{Binding AverageHistory}"
+                                 LowerBound="{Binding LowerBound}" />
+          <TextBlock Classes="hint" HorizontalAlignment="Center" VerticalAlignment="Center"
+                     IsVisible="{Binding Best, Converter={x:Static ObjectConverters.IsNull}}"
+                     Text="График метрики приспособленности за последние поколения" />
+        </Panel>
+      </Border>
+
+      <TextBlock Grid.Row="3" Classes="hint" Margin="4,12,0,0" Text="{Binding Status}" />
+
+    </Grid>
+
+  </DockPanel>
+</Window>
