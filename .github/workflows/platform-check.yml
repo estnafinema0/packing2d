@@ -1,0 +1,71 @@
+name: Проверка сборки по README
+on:
+  push:
+    branches: [verify/windows-linux-readme]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 28f55c4fcf36aa8bf31e3f8fe766b8002ac6edbd
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+      - name: Select SDK 9 from the installed SDKs
+        shell: pwsh
+        run: |
+          $sdk = (dotnet --list-sdks | Where-Object { $_ -match '^9\.0\.' } | Select-Object -Last 1).Split(' ')[0]
+          @{sdk=@{version=$sdk}} | ConvertTo-Json | Set-Content (Join-Path (Split-Path $env:GITHUB_WORKSPACE -Parent) 'global.json')
+          git rev-parse HEAD
+          dotnet --info
+          if ((dotnet --version) -ne $sdk) { throw "Unexpected SDK" }
+      - name: Linux desktop libraries and virtual display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libx11-6 libice6 libsm6 libfontconfig1 xvfb xauth xdotool
+          mkdir -p ~/.local/share
+      - name: Restore
+        run: dotnet restore Packing2D.sln
+      - name: Build
+        run: dotnet build Packing2D.sln -c Release --no-restore
+      - name: Open desktop window on Linux
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a bash -euo pipefail -c '
+            dotnet run --project Packing2D.Desktop -c Release --no-build &
+            launcher=$!
+            trap "kill $launcher 2>/dev/null || true" EXIT
+            window=$(timeout 45 xdotool search --sync --onlyvisible --name "^Двумерная упаковка$" | head -1)
+            xdotool getwindowname "$window"
+            xdotool getwindowgeometry "$window"
+          '
+      - name: Open desktop window on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $launcher = Start-Process dotnet -ArgumentList 'run --project Packing2D.Desktop -c Release --no-build' -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(45)
+            do {
+              $window = Get-Process -Name Packing2D.Desktop -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -eq 'Двумерная упаковка' }
+              if ($window) { Write-Host "Opened window: $($window.MainWindowTitle), handle=$($window.MainWindowHandle)"; break }
+              if ($launcher.HasExited) { throw "Launcher exited: $($launcher.ExitCode)" }
+              Start-Sleep -Milliseconds 300
+            } while ((Get-Date) -lt $deadline)
+            if (-not $window) { throw "Window did not appear" }
+          } finally {
+            if (-not $launcher.HasExited) { taskkill /PID $launcher.Id /T /F }
+          }
+      - name: Tests
+        if: success() || failure()
+        run: dotnet test Packing2D.sln -c Release --no-build
