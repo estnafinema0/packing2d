@@ -10,6 +10,7 @@ using Xunit.Abstractions;
 
 namespace Packing2D.Tests
 {
+    [Collection(nameof(PerformanceTests))]
     public class PackingSolverTests
     {
         private readonly ITestOutputHelper output;
