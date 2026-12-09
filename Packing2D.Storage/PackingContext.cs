@@ -78,7 +78,7 @@ namespace Packing2D.Storage
         public DbSet<SavedGene> Genes => Set<SavedGene>();
 
         protected override void OnConfiguring(DbContextOptionsBuilder options) =>
-            options.UseSqlite(new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true }.ToString());
+            options.UseSqlite(new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true, Pooling = false }.ToString());
 
         protected override void OnModelCreating(ModelBuilder model)
         {

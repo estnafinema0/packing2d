@@ -7,6 +7,7 @@ using Xunit.Abstractions;
 
 namespace Packing2D.Tests
 {
+    [Collection(nameof(PerformanceTests))]
     public class SpeedupTest
     {
         private readonly ITestOutputHelper output;

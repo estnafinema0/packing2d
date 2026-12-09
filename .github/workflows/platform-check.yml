@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 28f55c4fcf36aa8bf31e3f8fe766b8002ac6edbd
+          ref: 78c9b4a9b89af8538f5bba044b59519e8839335d
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 9.0.x
@@ -32,7 +32,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y libx11-6 libice6 libsm6 libfontconfig1 xvfb xauth xdotool
+          sudo apt-get install -y libx11-6 libice6 libsm6 libfontconfig1 xvfb xauth x11-utils
           mkdir -p ~/.local/share
       - name: Restore
         run: dotnet restore Packing2D.sln
@@ -41,14 +41,30 @@ jobs:
       - name: Open desktop window on Linux
         if: runner.os == 'Linux'
         run: |
-          xvfb-run -a bash -euo pipefail -c '
-            dotnet run --project Packing2D.Desktop -c Release --no-build &
-            launcher=$!
-            trap "kill $launcher 2>/dev/null || true" EXIT
-            window=$(timeout 45 xdotool search --sync --onlyvisible --name "^Двумерная упаковка$" | head -1)
-            xdotool getwindowname "$window"
-            xdotool getwindowgeometry "$window"
-          '
+          Xvfb :94 -screen 0 1440x1000x24 > /tmp/xvfb.log 2>&1 &
+          export DISPLAY=:94 LC_ALL=C.UTF-8
+          for i in {1..50}; do xdpyinfo >/dev/null 2>&1 && break; sleep .2; done
+          dotnet run --project Packing2D.Desktop -c Release --no-build > /tmp/packing-ui.log 2>&1 &
+          launcher=$!
+          trap 'kill "$launcher" 2>/dev/null || true; cat /tmp/packing-ui.log' EXIT
+          for i in {1..60}; do
+            kill -0 "$launcher" || exit 1
+            tree=$(xwininfo -root -tree)
+            for id in $(awk '/^[[:space:]]+0x[0-9a-f]+ / {print $1}' <<< "$tree"); do
+              info=$(xwininfo -id "$id" 2>/dev/null) || continue
+              [[ $info == *"Map State: IsViewable"* ]] || continue
+              props=$(xprop -id "$id" _NET_WM_NAME WM_NAME WM_CLASS _NET_WM_PID)
+              if [[ $props == *"Двумерная упаковка"* || $props == *"Packing2D.Desktop"* ]]; then
+                echo "$info"
+                echo "$props"
+                exit 0
+              fi
+            done
+            sleep .5
+          done
+          echo "$tree"
+          for id in $(awk '/^[[:space:]]+0x[0-9a-f]+ / {print $1}' <<< "$tree"); do xprop -id "$id" _NET_WM_NAME WM_NAME WM_CLASS _NET_WM_PID; done
+          exit 1
       - name: Open desktop window on Windows
         if: runner.os == 'Windows'
         shell: pwsh
@@ -68,4 +84,4 @@ jobs:
           }
       - name: Tests
         if: success() || failure()
-        run: dotnet test Packing2D.sln -c Release --no-build
+        run: dotnet test Packing2D.sln -c Release --no-build -m:1
